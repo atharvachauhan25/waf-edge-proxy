@@ -1,0 +1,75 @@
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_DB: logsdb
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin123
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d logsdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  spring-backend:
+    build: ./spring-backend
+    container_name: spring-backend
+    ports:
+      - "8081:8081"
+
+  spring-logger:
+    build: ./spring-logger
+    container_name: spring-logger
+    ports:
+      - "8082:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  spring-gateway:
+    build: ./spring-gateway
+    container_name: spring-gateway
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    depends_on:
+      - spring-backend
+      - redis
+      - spring-logger
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+
+  coraza-caddy:
+    build: ./coraza-caddy
+    container_name: coraza-caddy
+    ports:
+      - "80:80"
+    volumes:
+      - ./coraza-caddy/Caddyfile:/etc/caddy/Caddyfile
+      - ./coraza-caddy/coreruleset:/etc/caddy/coreruleset
+    depends_on:
+      - spring-gateway
+
+  mitm-proxy:
+    build: ./mitm-proxy
+    container_name: mitm-proxy
+    ports:
+      - "8888:8888"
+    environment:
+      - GATEWAY_URL=http://spring-gateway:8080
+      - LOGGER_URL=http://spring-logger:8082
+    depends_on:
+      - spring-gateway
+      - spring-logger
+    volumes:
+      - ./mitm-proxy/ca-cert.pem:/app/ca-cert.pem
+      - ./mitm-proxy/ca-key.pem:/app/ca-key.pem
