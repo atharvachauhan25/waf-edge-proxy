@@ -1,0 +1,31 @@
+{
+    debug
+    order coraza_waf first
+    log {
+        output stdout
+        format json
+    }
+}
+
+:80 {
+    route {
+        coraza_waf {
+            directives `
+                SecRuleEngine On
+                SecRequestBodyAccess On
+                SecResponseBodyAccess Off
+                Include /etc/caddy/coreruleset/crs-setup.conf.example
+                Include /etc/caddy/coreruleset/rules/*.conf
+                SecRuleUpdateActionById 949110 "t:none,deny,log"
+                SecRuleUpdateActionById 959100 "t:none,deny,log"
+            `
+        }
+        reverse_proxy spring-gateway:8080
+    }
+
+    handle_errors 403 {
+        rewrite * /logs/waf-event?sourceIp={http.request.remote.host}&endpoint={http.request.uri}&filename={http.request.uri.path}
+        method GET
+	reverse_proxy spring-logger:8082
+    }
+}
