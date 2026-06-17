@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Security Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f5; color: #1a1a1a; padding: 2rem; }
+    
+    .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+    h1 { font-size: 20px; font-weight: 500; }
+    
+    .view-toggle { display: flex; gap: 8px; background: #e5e5e5; padding: 4px; border-radius: 8px; }
+    .view-btn { padding: 6px 16px; border: none; background: transparent; border-radius: 6px; font-size: 13px; font-weight: 500; cursor: pointer; color: #555; transition: all 0.2s; }
+    .view-btn.active { background: white; color: #1a1a1a; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+
+    .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 1.5rem; }
+    .stat { background: white; border-radius: 8px; padding: 1rem 1.25rem; border: 1px solid #e5e5e5; }
+    .stat-label { font-size: 12px; color: #666; margin-bottom: 4px; }
+    .stat-value { font-size: 24px; font-weight: 500; }
+    .stat-value.danger { color: #d83030; }
+    .stat-value.success { color: #1d7a4e; }
+    .stat-value.warning { color: #c47a15; }
+
+    .charts-row { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; margin-bottom: 1.5rem; }
+    .chart-card { background: white; border-radius: 10px; border: 1px solid #e5e5e5; padding: 16px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
+    .chart-title { font-size: 14px; font-weight: 500; margin-bottom: 12px; align-self: flex-start; width: 100%; border-bottom: 1px solid #e5e5e5; padding-bottom: 8px; }
+    .chart-wrapper { position: relative; height: 250px; width: 100%; }
+    
+    .card { background: white; border-radius: 10px; border: 1px solid #e5e5e5; overflow: hidden; margin-bottom: 1.5rem; }
+    .card-header { padding: 12px 16px; border-bottom: 1px solid #e5e5e5; display: flex; align-items: center; justify-content: space-between; }
+    .card-header h2 { font-size: 14px; font-weight: 500; }
+    .refresh-info { font-size: 12px; color: #888; }
+    
+    table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+    th { text-align: left; padding: 10px 14px; font-size: 12px; color: #666; font-weight: 500; border-bottom: 1px solid #e5e5e5; }
+    td { padding: 9px 14px; border-bottom: 1px solid #f0f0f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #fafafa; }
+    
+    .time { font-family: monospace; font-size: 12px; color: #555; }
+    .ip, .ep { font-family: monospace; font-size: 12px; }
+    
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+    .badge-PASSED        { background: #e6f4ec; color: #1d6b40; }
+    .badge-RATE_LIMITED  { background: #fce8e8; color: #a32d2d; }
+    .badge-WAF_BLOCKED   { background: #fff3cd; color: #7a5200; }
+    .badge-UNKNOWN       { background: #f0f0f0; color: #555; }
+    .badge-MALICIOUS_CONTENT { background: #f3d6ff; color: #6b1fa3; }
+    .badge-FILE_TOO_LARGE { background: #ffe0e0; color: #a3243d; }
+    
+    .empty { text-align: center; padding: 3rem; color: #888; font-size: 14px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; display: inline-block; margin-right: 6px; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+    
+    #raw-view { display: none; } /* Hidden by default */
+
+    /* Toast Alert System */
+    .toast-container { position: fixed; top: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 10px; }
+    .toast { background: white; border-left: 4px solid #ef4444; box-shadow: 0 4px 12px rgba(0,0,0,0.15); padding: 12px 16px; border-radius: 6px; width: 320px; display: flex; flex-direction: column; gap: 6px; animation: slideIn 0.3s ease-out forwards; }
+    .toast.waf { border-left-color: #f59e0b; }
+    .toast.mal { border-left-color: #6b1fa3; }
+    .toast-header { font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+    .toast-body { font-size: 12px; color: #555; word-wrap: break-word; line-height: 1.4; }
+    .toast-time { font-size: 10px; color: #888; font-weight: normal; }
+    @keyframes slideIn { from { transform: translateX(120%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+    @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+  </style>
+</head>
+<body>
+  <div class="toast-container" id="toast-container"></div>
+  <div class="header-row">
+    <h1>Security event dashboard</h1>
+    <div class="view-toggle">
+      <button class="view-btn active" onclick="switchView('summary')" id="btn-summary">Summary View</button>
+      <button class="view-btn" onclick="switchView('raw')" id="btn-raw">Raw Logs</button>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="stat-label">Total events</div>
+      <div class="stat-value" id="s-total">—</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">Passed</div>
+      <div class="stat-value success" id="s-passed">—</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">Rate limited</div>
+      <div class="stat-value danger" id="s-rate">—</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">WAF blocks</div>
+      <div class="stat-value warning" id="s-waf">—</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">Malicious content</div>
+      <div class="stat-value" id="s-malicious" style="color: #6b1fa3;">—</div>
+    </div>
+  </div>
+
+  <!-- SUMMARY VIEW -->
+  <div id="summary-view">
+    <div class="charts-row">
+      <div class="chart-card">
+        <div class="chart-title">Event Breakdown</div>
+        <div class="chart-wrapper">
+          <canvas id="pieChart"></canvas>
+        </div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-title">Top 5 Domains (Total Traffic)</div>
+        <div class="chart-wrapper">
+          <canvas id="barChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Domain Summary</h2>
+        <span class="refresh-info update-time">Refreshing every 5s</span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 40%">Domain / Endpoint</th>
+            <th>Total Requests</th>
+            <th>Passed</th>
+            <th>Rate Limited</th>
+            <th>Blocked</th>
+          </tr>
+        </thead>
+        <tbody id="summary-body">
+          <tr><td colspan="5" class="empty">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- RAW LOGS VIEW -->
+  <div id="raw-view">
+    <div class="card">
+      <div class="card-header">
+        <h2><span class="dot"></span>Live event log</h2>
+        <div style="display: flex; align-items: center; gap: 12px;">
+            <span class="refresh-info update-time">Refreshing every 5s</span>
+            <button id="clear-btn" onclick="clearLogs()"
+                style="font-size: 12px; padding: 4px 12px; border: 1px solid #e5e5e5;
+                border-radius: 6px; background: white; cursor: pointer; color: #d83030;">
+                Clear logs
+            </button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 200px">Timestamp</th>
+            <th style="width: 130px">Source IP</th>
+            <th style="width: 140px">Event type</th>
+            <th style="width: 220px">Endpoint</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody id="log-body">
+          <tr><td colspan="5" class="empty">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const API = 'http://localhost:8082/logs';
+    let pieChartObj = null;
+    let barChartObj = null;
+
+    function switchView(view) {
+      document.getElementById('btn-summary').classList.toggle('active', view === 'summary');
+      document.getElementById('btn-raw').classList.toggle('active', view === 'raw');
+      document.getElementById('summary-view').style.display = view === 'summary' ? 'block' : 'none';
+      document.getElementById('raw-view').style.display = view === 'raw' ? 'block' : 'none';
+    }
+
+    function fmt(ts) {
+      const d = new Date(ts + 'Z');
+      return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+    }
+
+    function badge(type) {
+      const cls = ['PASSED','RATE_LIMITED','WAF_BLOCKED','MALICIOUS_CONTENT','FILE_TOO_LARGE'].includes(type) ? type : 'UNKNOWN';
+      return `<span class="badge badge-${cls}">${type}</span>`;
+    }
+
+    let lastSeenTimestamp = null;
+
+    function showToast(log) {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      let typeClass = 'toast';
+      if (log.eventType === 'WAF_BLOCKED') typeClass += ' waf';
+      if (log.eventType === 'MALICIOUS_CONTENT') typeClass += ' mal';
+      
+      toast.className = typeClass;
+      toast.innerHTML = `
+        <div class="toast-header">
+          <span>🚨 ${log.eventType.replace('_', ' ')}</span>
+          <span class="toast-time">Just now</span>
+        </div>
+        <div class="toast-body">
+          <strong>${log.endpoint}</strong><br/>
+          ${log.details || 'Blocked traffic detected'}
+        </div>
+      `;
+      container.appendChild(toast);
+      
+      setTimeout(() => {
+        toast.style.animation = 'fadeOut 0.3s ease-out forwards';
+        setTimeout(() => toast.remove(), 300);
+      }, 5000);
+    }
+
+    async function load() {
+      try {
+        const res = await fetch(API);
+        if (!res.ok) throw new Error(res.status);
+        const logs = await res.json();
+
+        let maxTs = lastSeenTimestamp;
+        let newAlerts = [];
+        
+        logs.forEach(l => {
+          if (!maxTs || l.timestamp > maxTs) {
+            maxTs = l.timestamp;
+          }
+          if (lastSeenTimestamp !== null && l.timestamp > lastSeenTimestamp && l.eventType !== 'PASSED') {
+            newAlerts.push(l);
+          }
+        });
+        
+        lastSeenTimestamp = maxTs;
+        if (newAlerts.length > 0) {
+          // Limit to 3 alerts at a time to prevent UI spam
+          newAlerts.slice(0, 3).forEach(l => showToast(l));
+        }
+
+        const passed = logs.filter(l => l.eventType === 'PASSED').length;
+        const rate = logs.filter(l => l.eventType === 'RATE_LIMITED').length;
+        const waf = logs.filter(l => l.eventType === 'WAF_BLOCKED').length;
+        const mal = logs.filter(l => l.eventType === 'MALICIOUS_CONTENT').length;
+
+        // Update Stats
+        document.getElementById('s-total').textContent = logs.length;
+        document.getElementById('s-passed').textContent = passed;
+        document.getElementById('s-rate').textContent = rate;
+        document.getElementById('s-waf').textContent = waf;
+        document.getElementById('s-malicious').textContent = mal;
+
+        // Group by Domain
+        const domains = {};
+        logs.forEach(l => {
+          if (!domains[l.endpoint]) {
+            domains[l.endpoint] = { total: 0, passed: 0, rate: 0, blocked: 0 };
+          }
+          domains[l.endpoint].total++;
+          if (l.eventType === 'PASSED') domains[l.endpoint].passed++;
+          else if (l.eventType === 'RATE_LIMITED') domains[l.endpoint].rate++;
+          else domains[l.endpoint].blocked++;
+        });
+
+        const sortedDomains = Object.keys(domains).map(k => ({ domain: k, ...domains[k] })).sort((a, b) => b.total - a.total);
+
+        // Update Summary Table
+        const sbody = document.getElementById('summary-body');
+        if (sortedDomains.length === 0) {
+          sbody.innerHTML = '<tr><td colspan="5" class="empty">No events yet.</td></tr>';
+        } else {
+          sbody.innerHTML = sortedDomains.map(d => `
+            <tr>
+              <td class="ep" style="font-weight: 500;">${d.domain}</td>
+              <td>${d.total}</td>
+              <td style="color: #1d7a4e">${d.passed}</td>
+              <td style="color: #d83030">${d.rate > 0 ? d.rate : ''}</td>
+              <td style="color: #c47a15">${d.blocked > 0 ? d.blocked : ''}</td>
+            </tr>
+          `).join('');
+        }
+
+        // Update Charts
+        updateCharts(passed, rate, waf + mal, sortedDomains);
+
+        // Update Raw Logs
+        const tbody = document.getElementById('log-body');
+        if (logs.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="empty">No events yet.</td></tr>';
+        } else {
+          tbody.innerHTML = logs.map(l => `
+            <tr>
+              <td class="time">${fmt(l.timestamp)}</td>
+              <td class="ip">${l.sourceIp}</td>
+              <td>${badge(l.eventType)}</td>
+              <td class="ep">${l.endpoint}</td>
+              <td title="${l.details}">${l.details}</td>
+            </tr>
+          `).join('');
+        }
+
+        document.querySelectorAll('.update-time').forEach(el => {
+          el.textContent = 'Last updated ' + new Date().toLocaleTimeString() + ' · refreshing every 5s';
+        });
+
+      } catch(e) {
+        document.getElementById('summary-body').innerHTML = `<tr><td colspan="5" class="empty">Cannot reach logger at ${API}.</td></tr>`;
+        document.getElementById('log-body').innerHTML = `<tr><td colspan="5" class="empty">Cannot reach logger at ${API}.</td></tr>`;
+      }
+    }
+
+    function updateCharts(passed, rate, blocked, sortedDomains) {
+      // Pie Chart
+      const pieCtx = document.getElementById('pieChart').getContext('2d');
+      if (pieChartObj) pieChartObj.destroy();
+      pieChartObj = new Chart(pieCtx, {
+        type: 'doughnut',
+        data: {
+          labels: ['Passed', 'Rate Limited', 'Blocked'],
+          datasets: [{
+            data: [passed, rate, blocked],
+            backgroundColor: ['#22c55e', '#ef4444', '#f59e0b']
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+      });
+
+      // Bar Chart
+      const top5 = sortedDomains.slice(0, 5);
+      const barCtx = document.getElementById('barChart').getContext('2d');
+      if (barChartObj) barChartObj.destroy();
+      barChartObj = new Chart(barCtx, {
+        type: 'bar',
+        data: {
+          labels: top5.map(d => d.domain),
+          datasets: [{
+            label: 'Total Requests',
+            data: top5.map(d => d.total),
+            backgroundColor: '#3b82f6',
+            borderRadius: 4
+          }]
+        },
+        options: { 
+          responsive: true, 
+          maintainAspectRatio: false,
+          scales: { y: { beginAtZero: true } },
+          plugins: { legend: { display: false } }
+        }
+      });
+    }
+
+    async function clearLogs() {
+      if (!confirm('Clear all logs? This cannot be undone.')) return;
+      try {
+        await fetch(API, { method: 'DELETE' });
+        await load();
+      } catch(e) {
+        alert('Failed to clear logs. Make sure the logger is running.');
+      }
+    }
+
+    load();
+    setInterval(load, 5000);
+  </script>
+</body>
+</html>
